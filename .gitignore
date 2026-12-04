@@ -62,3 +62,6 @@ zentao-mini-local-new
 .playwright-mcp/
 .v2c/
 gui-test-screenshots/
+
+# 工具工作目录（含 plugin_root 标记，不入库）
+.video_agent/
