@@ -162,42 +162,55 @@ func (c *Client) GetBug(bugID int) (*zentao.Bug, error) {
 // GetAllBugsIncludeClosed 获取产品全部 Bug（含 closed 状态）
 // 禅道默认 /products/{id}/bugs 接口不返回 closed bug，
 // 需显式传 status=all 才能获取全部状态。自动翻页（pagination.Walk 短页即末页）。
+//
+// 每页都经 withTokenRetryContext：raw fetch 不走 SDK，若在 Walk 外只取一次
+// token，token 被拒（401）时不会自动刷新重试——2026-12-21 43 实弹 get_bugs
+// status=active 首次 401 Unauthorized、模型重调同参数才成功（本路径是客户端
+// 里唯一未包 withTokenRetry 的取数路径）。
 func (c *Client) GetAllBugsIncludeClosed(productID int) ([]zentao.Bug, error) {
-	token, err := c.getToken()
-	if err != nil {
-		return nil, fmt.Errorf("获取 token 失败: %w", err)
-	}
 	server := c.GetServer()
 	if server == "" {
 		return nil, fmt.Errorf("禅道服务器地址为空")
 	}
 
 	const pageSize = 200
-	return pagination.Walk(context.Background(), pageSize, func(_ context.Context, page int) ([]zentao.Bug, error) {
-		url := fmt.Sprintf("%s/api.php/v1/products/%d/bugs?page=%d&limit=%d&status=all",
-			server, productID, page, pageSize)
-		req, err := http.NewRequest(http.MethodGet, url, nil)
+	return pagination.Walk(context.Background(), pageSize, func(ctx context.Context, page int) ([]zentao.Bug, error) {
+		var bugs []zentao.Bug
+		err := c.withTokenRetryContext(ctx, "GetAllBugsIncludeClosed", func(_ *zentao.Client) error {
+			token, err := c.getToken()
+			if err != nil {
+				return fmt.Errorf("获取 token 失败: %w", err)
+			}
+			url := fmt.Sprintf("%s/api.php/v1/products/%d/bugs?page=%d&limit=%d&status=all",
+				server, productID, page, pageSize)
+			req, err := http.NewRequest(http.MethodGet, url, nil)
+			if err != nil {
+				return err
+			}
+			req.Header.Set("Token", token)
+
+			resp, err := newZentaoHTTPClient().Do(req)
+			if err != nil {
+				return fmt.Errorf("请求禅道 bug 列表失败: %w", err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("获取 bug 列表失败, 状态码: %d, 响应: %s", resp.StatusCode, string(body))
+			}
+
+			var result zentao.BugListResponse
+			if err := json.Unmarshal(body, &result); err != nil {
+				return fmt.Errorf("解析 bug 列表失败: %w", err)
+			}
+			bugs = result.Bugs
+			return nil
+		})
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Token", token)
-
-		resp, err := newZentaoHTTPClient().Do(req)
-		if err != nil {
-			return nil, fmt.Errorf("请求禅道 bug 列表失败: %w", err)
-		}
-		body, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-
-		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("获取 bug 列表失败, 状态码: %d, 响应: %s", resp.StatusCode, string(body))
-		}
-
-		var result zentao.BugListResponse
-		if err := json.Unmarshal(body, &result); err != nil {
-			return nil, fmt.Errorf("解析 bug 列表失败: %w", err)
-		}
-		return result.Bugs, nil
+		return bugs, nil
 	})
 }
 

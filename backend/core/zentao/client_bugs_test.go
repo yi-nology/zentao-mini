@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/yi-nology/zentao-mini/backend/core/config"
@@ -121,5 +122,49 @@ func TestGetBugsFallbackForLegacyStringAssignedTo(t *testing.T) {
 	}
 	if bugs[1].AssignedTo.Account != "dev1" || bugs[1].AssignedTo.Realname != "李四" {
 		t.Errorf("对象 assignedTo 应原样保留, got %+v", bugs[1].AssignedTo)
+	}
+}
+
+// GetAllBugsIncludeClosed（status 过滤查询走的路）必须对 401 自动刷新 token 并重试：
+// 2026-12-21 43 实弹 get_bugs status=active 首次 401 Unauthorized，重调同参数才成功。
+func TestGetAllBugsIncludeClosedRetriesOn401(t *testing.T) {
+	if err := metrics.Init(); err != nil {
+		t.Fatalf("metrics 初始化失败: %v", err)
+	}
+	if err := logger.Init(&config.LogConfig{Level: "error", Format: "console"}); err != nil {
+		t.Fatalf("logger 初始化失败: %v", err)
+	}
+
+	var bugRequests atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api.php/v1/tokens", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"token":"fresh-token"}`))
+	})
+	mux.HandleFunc("/api.php/v1/products/1/bugs", func(w http.ResponseWriter, r *http.Request) {
+		n := bugRequests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if n == 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"Unauthorized"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"page":1,"total":1,"limit":200,"bugs":[{"id":7,"title":"活跃bug","status":"active"}]}`))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	client := NewClient(server.URL, "tester", "password")
+	defer GlobalCache.Clear()
+
+	bugs, err := client.GetAllBugsIncludeClosed(1)
+	if err != nil {
+		t.Fatalf("401 后应自动刷新 token 并重试成功, got error: %v", err)
+	}
+	if len(bugs) != 1 || bugs[0].ID != 7 {
+		t.Fatalf("期望 1 条 id=7 的 bug, got %+v", bugs)
+	}
+	if got := bugRequests.Load(); got != 2 {
+		t.Fatalf("期望 bug 接口被调 2 次（401 + 重试），got %d", got)
 	}
 }
