@@ -110,13 +110,13 @@ var Tools = []Tool{
 	{
 		Name:        "get_bugs",
 		Title:       "Bug 列表",
-		Description: "获取 Bug 列表，支持产品/状态/指派人/严重度/日期窗过滤与分页。列表为轻量形态（steps 剥标签截断 300 字），完整重现步骤用 get_bug 按 ID 取；响应带 total，翻页用 page/pageSize 拿全量勿拿首页当全部。日期窗：startDate/endDate/specificDate 按创建日 openedDate 过滤（「今天新增多少」），resolvedStartDate/resolvedEndDate 按解决日 resolvedDate 过滤（「今天解决多少」），均 YYYY-MM-DD 可选",
+		Description: "获取 Bug 列表（productId 必填——禅道 Bug 接口按产品拉取；缺了会报错带指引，不静默空），支持状态/指派人/严重度/日期窗过滤与分页。列表为轻量形态（steps 剥标签截断 300 字），完整重现步骤用 get_bug 按 ID 取；响应带 total，翻页用 page/pageSize 拿全量勿拿首页当全部。日期窗：startDate/endDate/specificDate 按创建日 openedDate 过滤（「今天新增多少」），resolvedStartDate/resolvedEndDate 按解决日 resolvedDate 过滤（「今天解决多少」），均 YYYY-MM-DD 可选",
 		InputSchema: InputSchema{
 			Type: "object",
 			Properties: map[string]Property{
 				"productId": {
 					Type:        "string",
-					Description: "产品 ID（可选）",
+					Description: "产品 ID（必填——先 get_products 一次取产品列表，请示用户点名后再查）",
 				},
 				"status": {
 					Type:        "string",

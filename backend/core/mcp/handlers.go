@@ -119,6 +119,12 @@ func (s *MCPServer) handleGetBugs(params map[string]interface{}) (interface{}, e
 	if n, ok := optionalIntFromParams(params, "pageSize"); ok {
 		query.PageSize = n
 	}
+	// productId 必填（2026-12-21 实弹）：无 productId 时服务层返回空列表（total=0）——
+	// 与「产品无 bug」不可区分，模型会误当零数据并对产品逐一试探循环（43 实弹 26 次
+	// get_bugs 轮询烧穿 15 分钟环节超时）。明确报错带指引，别给静默 0。
+	if query.ProductID == 0 {
+		return nil, fmt.Errorf("productId 必填：禅道 Bug 接口按产品拉取，无 productId 只会返回空列表（total=0）。先调 get_products 一次取产品列表（不要逐产品循环试探）确定 productId，请示用户点名产品后再查；已知 productId 直接传")
+	}
 	// 日期窗（扁鹊批次二百三十四）：startDate/endDate 作用于 openedDate（创建），
 	// resolvedStartDate/resolvedEndDate 作用于 resolvedDate（解决）——「今天新增多少/
 	// 解决多少」的承接面；specificDate 与 startDate 同域（单日快写）。YYYY-MM-DD。
